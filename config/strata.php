@@ -43,4 +43,18 @@ return [
     |
     */
     'persistent_worker' => true,
+
+    /*
+    |--------------------------------------------------------------------------
+    | Autonomous LSM-Tree Compaction
+    |--------------------------------------------------------------------------
+    |
+    | When enabled, Strata automatically monitors L0 delta segment accumulation
+    | and consolidates fragmented segments into unified L1/L2 master segments
+    | during Scout writes (after database commit), preventing segment sprawl
+    | and maintaining sub-millisecond query latency with zero cron configuration.
+    |
+    */
+    'auto_compact' => true,
+    'compaction_threshold' => 4,
 ];

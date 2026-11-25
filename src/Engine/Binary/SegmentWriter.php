@@ -53,6 +53,12 @@ final class SegmentWriter
             if (!isset($payload['id'])) {
                 $payload['id'] = $doc['id'];
             }
+            if (!isset($payload['_text']) && isset($doc['text']) && $doc['text'] !== '') {
+                $payload['_text'] = $doc['text'];
+            }
+            if (!isset($payload['_filters']) && !empty($doc['filters'])) {
+                $payload['_filters'] = $doc['filters'];
+            }
             $docPayloads[$docIndex] = $payload;
 
             // 2. Lexical tokens
@@ -79,6 +85,8 @@ final class SegmentWriter
             // 4. Vector quantization
             if (!empty($doc['vector'])) {
                 $vectorMatrix .= $this->quantizer->quantize($doc['vector']);
+            } elseif (isset($doc['quantized_vector']) && is_string($doc['quantized_vector']) && strlen($doc['quantized_vector']) === $vectorDimension) {
+                $vectorMatrix .= $doc['quantized_vector'];
             } else {
                 $vectorMatrix .= str_repeat("\0", $vectorDimension);
             }

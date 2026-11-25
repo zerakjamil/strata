@@ -6,6 +6,7 @@ namespace Strata;
 
 use Strata\Engine\Binary\Manifest;
 use Strata\Engine\Binary\SegmentReader;
+use Strata\Engine\Binary\SegmentWriter;
 use Strata\Scout\StrataBuilder;
 
 final class Strata
@@ -150,7 +151,240 @@ final class Strata
         return $deletedTotal;
     }
 
-    public function getManifest(string $index = 'default'): Manifest
+    /**
+     * Consolidate fragmented segments into a single unified master segment.
+     * Purges tombstoned (deleted) records, unlinks obsolete .seg and .del files,
+     * evicts old cached readers, and atomically commits the updated manifest.
+     *
+     * @param string $index Index name
+     * @param int $targetLevel Target LSM-Tree level (1 = consolidated L1, 2 = master L2)
+     * @param array<string>|null $segmentPaths Optional subset of segment paths to compact
+     * @return string|null Path to the newly created consolidated segment, or null if no compaction performed
+     */
+    public function compact(string $index = 'default', int $targetLevel = 1, ?array $segmentPaths = null): ?string
+    {
+        $manifest = $this->getManifest($index);
+        $storageDir = $this->getStoragePath($index);
+
+        $targetSegments = [];
+        foreach ($manifest->segments as $segMeta) {
+            $p = $segMeta['path'];
+            if ($segmentPaths === null || in_array($p, $segmentPaths, true)) {
+                if (file_exists($p)) {
+                    $targetSegments[] = $segMeta;
+                }
+            }
+        }
+
+        if (count($targetSegments) <= 1 && $segmentPaths === null) {
+            if (count($targetSegments) === 1) {
+                $segPath = $targetSegments[0]['path'];
+                $delPath = substr($segPath, 0, -4) . '.del';
+                if (!file_exists($delPath) || filesize($delPath) === 0) {
+                    return null;
+                }
+            } else {
+                return null;
+            }
+        }
+
+        if (empty($targetSegments)) {
+            return null;
+        }
+
+        // Open readers for target segments
+        $openReaders = [];
+        $vectorDimension = 384;
+        foreach ($targetSegments as $segMeta) {
+            $p = $segMeta['path'];
+            if (!isset($this->readers[$p])) {
+                $this->readers[$p] = SegmentReader::open($p);
+            }
+            $openReaders[$p] = $this->readers[$p];
+            $vectorDimension = $this->readers[$p]->getHeader()->vectorDimension ?? $vectorDimension;
+        }
+
+        // Extract live documents across target segments (newest segments processed first for deduplication)
+        $consolidatedDocs = [];
+        $seenKeys = [];
+        $reversedSegments = array_reverse($targetSegments);
+
+        foreach ($reversedSegments as $segMeta) {
+            $path = $segMeta['path'];
+            $reader = $openReaders[$path];
+            $docCount = $reader->getHeader()->docCount;
+
+            for ($d = 0; $d < $docCount; $d++) {
+                if ($reader->isDeleted($d)) {
+                    continue; // Skip tombstoned documents
+                }
+
+                $payload = $reader->readDocStoreRecord($d);
+                if ($payload === null) {
+                    continue;
+                }
+
+                $docKey = $payload['id'] ?? null;
+                if ($docKey !== null && isset($seenKeys[$docKey])) {
+                    continue; // Newer version of this document already captured
+                }
+                if ($docKey !== null) {
+                    $seenKeys[$docKey] = true;
+                }
+
+                $text = $payload['_text'] ?? null;
+                if ($text === null) {
+                    $textParts = [];
+                    foreach ($payload as $k => $val) {
+                        if ($k !== 'id' && !str_starts_with($k, '_') && is_string($val)) {
+                            $textParts[] = $val;
+                        }
+                    }
+                    $text = implode(' ', $textParts);
+                }
+
+                $filters = $payload['_filters'] ?? null;
+                if ($filters === null) {
+                    $filters = [];
+                    foreach ($payload as $k => $val) {
+                        if ($k !== 'id' && !str_starts_with($k, '_') && (is_scalar($val) || is_null($val))) {
+                            if (is_bool($val) || is_numeric($val) || (is_string($val) && strlen($val) < 64)) {
+                                $filters[$k] = $val;
+                            }
+                        }
+                    }
+                }
+
+                $quantizedVec = $reader->readQuantizedVector($d);
+
+                $consolidatedDocs[] = [
+                    'id' => $docKey ?? count($consolidatedDocs),
+                    'text' => $text,
+                    'filters' => $filters,
+                    'quantized_vector' => $quantizedVec,
+                    'payload' => $payload,
+                ];
+            }
+        }
+
+        // Restore stable ordering (by ID ascending)
+        usort($consolidatedDocs, fn($a, $b) => ($a['id'] <=> $b['id']));
+
+        // Evict and close old readers before writing new segment to release file descriptors
+        foreach ($targetSegments as $segMeta) {
+            $p = $segMeta['path'];
+            if (isset($this->readers[$p])) {
+                $this->readers[$p]->close();
+                unset($this->readers[$p]);
+            }
+        }
+
+        // Delete obsolete segment files and tombstone bitmasks
+        foreach ($targetSegments as $segMeta) {
+            $p = $segMeta['path'];
+            if (file_exists($p)) {
+                @unlink($p);
+            }
+            $delFile = substr($p, 0, -4) . '.del';
+            if (file_exists($delFile)) {
+                @unlink($delFile);
+            }
+        }
+
+        if (!is_dir($storageDir)) {
+            mkdir($storageDir, 0755, true);
+        }
+
+        $newSegPath = null;
+        $newDocCount = 0;
+
+        if (!empty($consolidatedDocs)) {
+            $prefix = ($targetLevel >= 2) ? 'seg_master_' : 'seg_l1_';
+            $newSegPath = $storageDir . '/' . $prefix . time() . '_' . bin2hex(random_bytes(3)) . '.seg';
+
+            $writer = new SegmentWriter();
+            $newHeader = $writer->write($newSegPath, $consolidatedDocs, $vectorDimension);
+            $newDocCount = $newHeader->docCount;
+        }
+
+        // Reconstruct manifest atomically
+        $targetPaths = array_map(fn($s) => $s['path'], $targetSegments);
+        $newManifest = new Manifest();
+
+        foreach ($manifest->segments as $segMeta) {
+            if (!in_array($segMeta['path'], $targetPaths, true) && file_exists($segMeta['path'])) {
+                $newManifest->addSegment(
+                    $segMeta['path'],
+                    $segMeta['doc_count'] ?? $segMeta['docCount'] ?? 0,
+                    $segMeta['level'] ?? 0
+                );
+            }
+        }
+
+        if ($newSegPath !== null) {
+            $newManifest->addSegment($newSegPath, $newDocCount, level: $targetLevel);
+        }
+
+        $manifestFile = $storageDir . '/manifest.json';
+        $newManifest->save($manifestFile);
+
+        clearstatcache(true, $manifestFile);
+        $mtime = filemtime($manifestFile) ?: time();
+        $size = filesize($manifestFile) ?: 0;
+        $this->manifests[$index] = $newManifest;
+        $this->manifestMtimes[$index] = $mtime . '_' . $size;
+
+        return $newSegPath;
+    }
+
+    /**
+     * Autonomous LSM-Tree Compaction.
+     * Checks if the number of L0 segments exceeds the compaction threshold.
+     * If exceeded, merges all L0 segments into an L1 consolidated segment.
+     * If L1 segment count also exceeds threshold, promotes to an L2 master segment.
+     *
+     * @param string $index Index name
+     * @param int $threshold Threshold of segments before triggering compaction (default: 4)
+     * @return bool True if compaction was performed, false otherwise
+     */
+    public function autoCompact(string $index = 'default', int $threshold = 4): bool
+    {
+        $manifest = $this->getManifest($index);
+        $l0Segments = [];
+        $l1Segments = [];
+
+        foreach ($manifest->segments as $segMeta) {
+            $lvl = $segMeta['level'] ?? 0;
+            if ($lvl === 0) {
+                $l0Segments[] = $segMeta['path'];
+            } elseif ($lvl === 1) {
+                $l1Segments[] = $segMeta['path'];
+            }
+        }
+
+        if (count($l0Segments) >= $threshold) {
+            $this->compact($index, targetLevel: 1, segmentPaths: $l0Segments);
+
+            // Re-check if L1 segments now also exceed threshold
+            $refreshedManifest = $this->getManifest($index);
+            $newL1 = array_filter($refreshedManifest->segments, fn($s) => ($s['level'] ?? 0) === 1);
+            if (count($newL1) >= $threshold) {
+                $this->compact($index, targetLevel: 2);
+            }
+
+            return true;
+        }
+
+        // Global segment count safety ceiling
+        if (count($manifest->segments) >= ($threshold * 2)) {
+            $this->compact($index, targetLevel: 2);
+            return true;
+        }
+
+        return false;
+    }
+
+    public function getManifest(string $index = 'default', bool $forceReload = false): Manifest
     {
         $indexPath = $this->getStoragePath($index);
         $manifestFile = $indexPath . '/manifest.json';
@@ -160,15 +394,18 @@ final class Strata
             $manifestFile = $this->storagePath . '/manifest.json';
         }
 
+        clearstatcache(true, $manifestFile);
         $mtime = file_exists($manifestFile) ? (filemtime($manifestFile) ?: 0) : 0;
+        $size = file_exists($manifestFile) ? (filesize($manifestFile) ?: 0) : 0;
+        $cacheKey = $mtime . '_' . $size;
 
-        if (!isset($this->manifests[$index]) || ($this->manifestMtimes[$index] ?? 0) < $mtime) {
+        if ($forceReload || !isset($this->manifests[$index]) || ($this->manifestMtimes[$index] ?? '') !== $cacheKey) {
             if (file_exists($manifestFile)) {
                 $this->manifests[$index] = Manifest::load($manifestFile);
-                $this->manifestMtimes[$index] = $mtime;
+                $this->manifestMtimes[$index] = $cacheKey;
             } else {
                 $this->manifests[$index] = new Manifest();
-                $this->manifestMtimes[$index] = 0;
+                $this->manifestMtimes[$index] = '';
             }
         }
 

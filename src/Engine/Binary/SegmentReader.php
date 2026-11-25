@@ -337,6 +337,7 @@ final class SegmentReader
             if ($fastPath) {
                 $payload = $this->readDocStoreRecord($docId);
                 if ($payload !== null) {
+                    unset($payload['_text'], $payload['_filters']);
                     $payload['_score'] = round($score, 4);
                     $payload['_doc_id'] = $docId;
                     $results[] = $payload;
@@ -393,7 +394,7 @@ final class SegmentReader
     /**
      * Read a single document payload from Columnar DocStore.
      */
-    private function readDocStoreRecord(int $docId): ?array
+    public function readDocStoreRecord(int $docId): ?array
     {
         $docCount = $this->header->docCount;
         if ($docId < 0 || $docId >= $docCount) {
@@ -427,6 +428,23 @@ final class SegmentReader
 
         $decoded = json_decode($json, true);
         return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * Read quantized int8 dense vector embedding bytes for a document.
+     */
+    public function readQuantizedVector(int $docId): ?string
+    {
+        $dim = $this->header->vectorDimension;
+        if ($dim <= 0 || $docId < 0 || $docId >= $this->header->docCount) {
+            return null;
+        }
+
+        $docVecOffset = $this->header->vectorsOffset + ($docId * $dim);
+        fseek($this->stream, $docVecOffset);
+        $bytes = fread($this->stream, $dim);
+
+        return ($bytes !== false && strlen($bytes) === $dim) ? $bytes : null;
     }
 
     /**

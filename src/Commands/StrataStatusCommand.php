@@ -10,15 +10,17 @@ use Strata\Strata;
 
 final class StrataStatusCommand extends Command
 {
-    protected $signature = 'strata:status';
+    protected $signature = 'strata:status 
+                            {index=default : Target index name to inspect}';
 
     protected $description = 'Inspect active Strata segments, total indexed documents, and index storage metrics';
 
     public function handle(Strata $strata): int
     {
-        $manifest = $strata->getManifest();
-        $this->info("Strata Search Engine Status");
-        $this->line("Storage Path: {$strata->getStoragePath()}");
+        $index = (string)$this->argument('index');
+        $manifest = $strata->getManifest($index);
+        $this->info("Strata Search Engine Status [{$index}]");
+        $this->line("Storage Path: {$strata->getStoragePath($index)}");
         $this->line("Generation:   {$manifest->generation}");
         $this->line("Total Docs:   " . number_format($manifest->totalDocs));
 

@@ -21,11 +21,11 @@ $query = (string) ($_GET['q'] ?? '');
 $limit = max(1, min(100, (int) ($_GET['limit'] ?? 10)));
 $status = $_GET['status'] ?? null;
 
-$host = getenv('DB_HOST') ?: 'postgres';
+$host = getenv('DB_HOST') ?: '127.0.0.1';
 $port = getenv('DB_PORT') ?: '5432';
-$dbname = getenv('DB_DATABASE') ?: 'strata_demo';
-$user = getenv('DB_USERNAME') ?: 'postgres';
-$pass = getenv('DB_PASSWORD') ?: 'postgres';
+$dbname = getenv('DB_DATABASE') ?: 'strata_bench';
+$user = getenv('DB_USERNAME') ?: (getenv('USER') ?: 'zerakjamil');
+$pass = getenv('DB_PASSWORD') ?: '';
 
 static $pdo = null;
 if ($pdo === null) {

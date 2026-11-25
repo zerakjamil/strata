@@ -251,7 +251,7 @@ $isCliDirect = (php_sapi_name() === 'cli' && empty($_SERVER['REQUEST_METHOD']));
 
 if ($isCliDirect) {
     // RUN AS HIGH-PERFORMANCE PERSISTENT WORKER
-    $port = (int)(getenv('PORT') ?: 80);
+    $port = (int)(getenv('PORT') ?: 8001);
     $server = stream_socket_server("tcp://0.0.0.0:{$port}", $errno, $errstr);
 
     if (!$server) {

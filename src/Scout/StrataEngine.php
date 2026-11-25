@@ -84,6 +84,23 @@ final class StrataEngine extends Engine
             $manifest = $this->strata->getManifest($indexName);
             $manifest->addSegment($segPath, count($documents), level: 0);
             $manifest->save($storageDir . '/manifest.json');
+
+            // Autonomous Compaction: Check threshold and auto-compact L0 segments
+            $autoCompact = true;
+            $threshold = 4;
+            try {
+                if (function_exists('config')) {
+                    $autoCompact = (bool)config('strata.auto_compact', true);
+                    $threshold = (int)config('strata.compaction_threshold', 4);
+                }
+            } catch (\Throwable) {
+                $autoCompact = true;
+                $threshold = 4;
+            }
+
+            if ($autoCompact) {
+                $this->strata->autoCompact($indexName, $threshold);
+            }
         };
 
         $firstModel = $models->first();
