@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Strata\Commands;
 
 use Illuminate\Console\Command;
-use Strata\Engine\Binary\SegmentReader;
 use Strata\Strata;
 
 final class StrataStatusCommand extends Command

@@ -23,6 +23,10 @@ final class StrataSeedCommand extends Command
     public function handle(): int
     {
         $chunkSize = (int) $this->option('chunk');
+        if ($chunkSize <= 0) {
+            $this->error('--chunk must be greater than zero.');
+            return self::FAILURE;
+        }
         $shouldDrop = (bool) $this->option('drop');
 
         $this->info("Initializing PostgreSQL schema for Strata 2.0M Benchmark...");

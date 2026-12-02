@@ -19,20 +19,19 @@ final class StrataBenchmarkCommand extends Command
     public function handle(): int
     {
         $iterations = (int) $this->option('iterations');
+        if ($iterations <= 0) {
+            $this->error('--iterations must be greater than zero.');
+            return self::FAILURE;
+        }
         $queryText = (string) $this->option('query');
 
         $this->info("Starting Strata vs PostgreSQL Benchmark ({$iterations} iterations, warm cache)...");
 
-        // Warm up cache for both engines
         $this->warmup($queryText);
 
-        // 1. PostgreSQL tsvector + GIN Benchmark
         $pgLatencies = $this->benchmarkPostgresGin($queryText, $iterations);
-
-        // 2. Strata In-Process Fast-Path Benchmark
         $strataLatencies = $this->benchmarkStrata($queryText, $iterations);
 
-        // Render Results Table
         $this->renderReport($iterations, $pgLatencies, $strataLatencies);
 
         return self::SUCCESS;

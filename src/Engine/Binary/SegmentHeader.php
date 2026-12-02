@@ -33,16 +33,16 @@ final class SegmentHeader
      */
     public function toBinary(): string
     {
-        $bin = self::MAGIC; // 14 bytes
-        $bin .= pack('v', $this->version); // 2 bytes -> 16 bytes
-        $bin .= pack('V', $this->docCount); // 4 bytes -> 20 bytes
-        $bin .= pack('V', $this->deletedCount); // 4 bytes -> 24 bytes
-        $bin .= pack('V', $this->termCount); // 4 bytes -> 28 bytes
-        $bin .= pack('v', $this->vectorDimension); // 2 bytes -> 30 bytes
-        $bin .= pack('v', 0); // Flags (2 bytes) -> 32 bytes
-        $bin .= str_repeat("\0", 16); // Padding (16 bytes) -> 48 bytes
+        $bin = self::MAGIC;
+        $bin .= pack('v', $this->version);
+        $bin .= pack('V', $this->docCount);
+        $bin .= pack('V', $this->deletedCount);
+        $bin .= pack('V', $this->termCount);
+        $bin .= pack('v', $this->vectorDimension);
+        $bin .= pack('v', 0);
+        $bin .= str_repeat("\0", 16);
 
-        // 5 Sections x 16 bytes (8B offset + 8B length, uint64_le 'P') -> 80 bytes
+        // 5 section descriptors (8B offset + 8B length each, uint64_le)
         $bin .= pack('P', $this->dictOffset);
         $bin .= pack('P', $this->dictLength);
 
@@ -58,7 +58,6 @@ final class SegmentHeader
         $bin .= pack('P', $this->tombstoneOffset);
         $bin .= pack('P', $this->tombstoneLength);
 
-        // Assert exact 128 bytes
         if (strlen($bin) !== self::HEADER_SIZE) {
             throw new \RuntimeException(sprintf(
                 'Invalid header size: expected %d bytes, got %d',

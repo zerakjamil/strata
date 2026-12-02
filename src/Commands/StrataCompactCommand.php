@@ -25,12 +25,12 @@ final class StrataCompactCommand extends Command
         $manifest = $strata->getManifest($index);
         $segmentCount = count($manifest->segments);
 
-        if ($segmentCount <= 1) {
-            $this->info("Index [{$index}] already compacted into a single segment. No compaction required.");
+        if ($segmentCount === 0) {
+            $this->info("No segments found in index [{$index}].");
             return self::SUCCESS;
         }
 
-        $this->info("Compacting {$segmentCount} segments ({$manifest->totalDocs} total documents) in index [{$index}]...");
+        $this->info("Compacting {$segmentCount} segment(s) ({$manifest->totalDocs} total documents) in index [{$index}]...");
         $startTime = microtime(true);
 
         $newSegPath = $strata->compact($index, $targetLevel);

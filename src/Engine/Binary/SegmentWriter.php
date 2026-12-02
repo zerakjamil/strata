@@ -6,7 +6,6 @@ namespace Strata\Engine\Binary;
 
 use Strata\Contracts\TokenizerInterface;
 use Strata\Engine\Lexical\SimpleTokenizer;
-use Strata\Engine\Lexical\VariableByte;
 use Strata\Engine\Storage\ColumnarDocStore;
 use Strata\Engine\Storage\TombstoneBitmask;
 use Strata\Engine\Vector\ScalarQuantizer;
@@ -48,7 +47,6 @@ final class SegmentWriter
         for ($docIndex = 0; $docIndex < $docCount; $docIndex++) {
             $doc = $documents[$docIndex];
 
-            // 1. DocStore payload
             $payload = $doc['payload'] ?? [];
             if (!isset($payload['id'])) {
                 $payload['id'] = $doc['id'];
@@ -61,16 +59,14 @@ final class SegmentWriter
             }
             $docPayloads[$docIndex] = $payload;
 
-            // 2. Lexical tokens
             $tokens = $this->tokenizer->tokenize($doc['text'] ?? '');
             $termFreqs = array_count_values($tokens);
 
-            // Synthetic document identity token for O(1) point deletions and key lookups
+            // Synthetic identity and filter tokens unify key lookup and filter matching inside postings.
             if (isset($doc['id'])) {
                 $termFreqs['_id#' . $doc['id']] = 1;
             }
 
-            // 3. Synthetic Filter tokens (for zero-cost filter matching)
             if (isset($doc['filters']) && is_array($doc['filters'])) {
                 foreach ($doc['filters'] as $key => $val) {
                     $filterToken = '_f:' . $key . '#' . (is_bool($val) ? ($val ? '1' : '0') : (string)$val);
@@ -82,7 +78,6 @@ final class SegmentWriter
                 $termPostings[$term][] = [$docIndex, $freq];
             }
 
-            // 4. Vector quantization
             if (!empty($doc['vector'])) {
                 $vectorMatrix .= $this->quantizer->quantize($doc['vector']);
             } elseif (isset($doc['quantized_vector']) && is_string($doc['quantized_vector']) && strlen($doc['quantized_vector']) === $vectorDimension) {
@@ -92,7 +87,6 @@ final class SegmentWriter
             }
         }
 
-        // Sort terms alphabetically for binary search
         ksort($termPostings, SORT_STRING);
         $termCount = count($termPostings);
 

@@ -7,14 +7,18 @@ namespace Strata;
 use Strata\Engine\Binary\Manifest;
 use Strata\Engine\Binary\SegmentReader;
 use Strata\Engine\Binary\SegmentWriter;
+use Strata\Engine\Fusion\ReciprocalRankFusion;
 use Strata\Scout\StrataBuilder;
 
 final class Strata
 {
     private string $storagePath;
+    private int $vectorDimension;
+    private int $rrfK;
+    private int $defaultCompactionThreshold;
     /** @var array<string, Manifest> */
     private array $manifests = [];
-    /** @var array<string, int> */
+    /** @var array<string, string> */
     private array $manifestMtimes = [];
     /** @var array<string, SegmentReader> */
     private array $readers = [];
@@ -24,11 +28,13 @@ final class Strata
     public function __construct(array $config = [])
     {
         $this->storagePath = $config['path'] ?? (getcwd() . '/storage/strata');
+        $this->vectorDimension = max(0, (int) ($config['vector_dimension'] ?? 384));
+        $this->rrfK = max(1, (int) ($config['rrf_k'] ?? 60));
+        $this->defaultCompactionThreshold = max(1, (int) ($config['compaction_threshold'] ?? 4));
     }
 
     /**
-     * Execute a mutating callback while holding an exclusive advisory lock for an index.
-     * Reentrant across nested calls (e.g. update -> autoCompact -> L1/L2 compact) in one process.
+     * Execute a mutating callback under an index-level exclusive lock (reentrant per process).
      *
      * @template T
      * @param callable(): T $callback
@@ -48,10 +54,12 @@ final class Strata
 
         $lockPath = sys_get_temp_dir() . '/strata_index_' . sha1($storageDir) . '.lock';
         $fp = @fopen($lockPath, 'c+');
-        if ($fp !== false) {
-            flock($fp, LOCK_EX);
-            $this->indexLocks[$storageDir] = ['fp' => $fp, 'depth' => 1];
+        if ($fp === false) {
+            throw new \RuntimeException("Failed to acquire index lock: {$lockPath}");
         }
+
+        flock($fp, LOCK_EX);
+        $this->indexLocks[$storageDir] = ['fp' => $fp, 'depth' => 1];
 
         try {
             return $callback();
@@ -68,24 +76,15 @@ final class Strata
         }
     }
 
-    /**
-     * Start a fluent search query builder on an index or model.
-     */
     public function index(string $indexName): StrataBuilder
     {
         return new StrataBuilder($this, $indexName);
     }
 
     /**
-     * Search across all active segments for an index using Block-Max WAND pruning.
+     * Search active segments using upper-bound pruning and optional hybrid vector fusion.
      *
-     * @param string $index
-     * @param string $query
-     * @param string|null $queryVector
      * @param array<string, scalar> $filters
-     * @param int $limit
-     * @param int $offset
-     * @param bool $fastPath
      * @return array<int, array<string, mixed>>
      */
     public function search(
@@ -109,10 +108,14 @@ final class Strata
                 if (!file_exists($path)) {
                     continue;
                 }
-                $this->readers[$path] = SegmentReader::open($path);
+                $this->readers[$path] = new SegmentReader(
+                    $path,
+                    null,
+                    null,
+                    new ReciprocalRankFusion($this->rrfK)
+                );
             }
 
-            // Propagate dynamic Block-Max WAND score threshold ($theta) across segments
             $segResults = $this->readers[$path]->search(
                 query: $query,
                 queryVector: $queryVector,
@@ -127,7 +130,7 @@ final class Strata
                 $results[] = $r;
                 $score = (float)($r['_score'] ?? 0.0);
                 $topScoresHeap[] = $score;
-                if (count($topScoresHeap) >= $neededCount) {
+                if ($neededCount > 0 && count($topScoresHeap) >= $neededCount) {
                     sort($topScoresHeap);
                     if (count($topScoresHeap) > $neededCount) {
                         array_shift($topScoresHeap);
@@ -136,11 +139,8 @@ final class Strata
                 }
             }
 
-            // Multi-Segment Block-Max Early Termination:
-            // When we have accumulated at least $neededCount candidates in the top-K heap
-            // and the minimum score in the heap ($theta) satisfies all query terms (or cannot
-            // be beaten by partial matches in remaining segments), terminate cross-segment scan.
-            if ($fastPath && count($topScoresHeap) >= $neededCount && $theta > 0.0) {
+            // shortcut: heuristic lexical cross-segment cutoff when top-K satisfies full-term floor; skipped for hybrid/vector queries
+            if ($fastPath && $queryVector === null && $neededCount > 0 && count($topScoresHeap) >= $neededCount && $theta > 0.0) {
                 $tokens = preg_split('/[^\p{L}\p{N}]+/u', mb_strtolower(trim($query)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
                 $minFullMatchScore = count($tokens) >= 2 ? (count($tokens) * 1.8) : 1.5;
                 if ($theta >= $minFullMatchScore) {
@@ -149,7 +149,6 @@ final class Strata
             }
         }
 
-        // Global sort by _score descending
         usort($results, fn($a, $b) => ($b['_score'] ?? 0.0) <=> ($a['_score'] ?? 0.0));
 
         if ($offset > 0 || ($limit > 0 && count($results) > $limit)) {
@@ -237,22 +236,27 @@ final class Strata
                 return null;
             }
 
-            // Open readers for target segments
             $openReaders = [];
-            $vectorDimension = 384;
+            $vectorDimension = $this->vectorDimension;
             foreach ($targetSegments as $segMeta) {
                 $p = $segMeta['path'];
                 if (!isset($this->readers[$p])) {
-                    $this->readers[$p] = SegmentReader::open($p);
+                    $this->readers[$p] = new SegmentReader(
+                        $p,
+                        null,
+                        null,
+                        new ReciprocalRankFusion($this->rrfK)
+                    );
                 }
                 $openReaders[$p] = $this->readers[$p];
-                $vectorDimension = $this->readers[$p]->getHeader()->vectorDimension ?? $vectorDimension;
+                $vectorDimension = $this->readers[$p]->getHeader()->vectorDimension;
             }
 
-            // Extract live documents across target segments (newest segments processed first for deduplication)
+            // Process newest segments first so newer live or deleted versions shadow older copies
             $consolidatedDocs = [];
             $seenKeys = [];
             $reversedSegments = array_reverse($targetSegments);
+            $multiSegment = count($targetSegments) > 1;
 
             foreach ($reversedSegments as $segMeta) {
                 $path = $segMeta['path'];
@@ -261,6 +265,12 @@ final class Strata
 
                 for ($d = 0; $d < $docCount; $d++) {
                     if ($reader->isDeleted($d)) {
+                        if ($multiSegment) {
+                            $deletedPayload = $reader->readDocStoreRecord($d);
+                            if (isset($deletedPayload['id'])) {
+                                $seenKeys[$deletedPayload['id']] = true;
+                            }
+                        }
                         continue;
                     }
 
@@ -386,8 +396,9 @@ final class Strata
      * @param int $threshold Threshold of segments before triggering compaction (default: 4)
      * @return bool True if compaction was performed, false otherwise
      */
-    public function autoCompact(string $index = 'default', int $threshold = 4): bool
+    public function autoCompact(string $index = 'default', ?int $threshold = null): bool
     {
+        $threshold = max(1, $threshold ?? $this->defaultCompactionThreshold);
         return $this->withIndexLock($index, function () use ($index, $threshold): bool {
             $manifest = $this->getManifest($index, forceReload: true);
             $l0Segments = [];
@@ -428,8 +439,7 @@ final class Strata
         $indexPath = $this->getStoragePath($index);
         $manifestFile = $indexPath . '/manifest.json';
 
-        if (!file_exists($manifestFile)) {
-            // Fallback to root storage directory for backward compatibility with default benchmarks
+        if (!file_exists($manifestFile) && in_array($index, ['default', 'products'], true)) {
             $manifestFile = $this->storagePath . '/manifest.json';
         }
 
@@ -452,27 +462,31 @@ final class Strata
 
     public function deleteIndex(string $index): void
     {
-        $path = $this->getStoragePath($index);
-        if (is_dir($path)) {
-            $files = glob($path . '/*');
-            if ($files) {
-                foreach ($files as $f) {
-                    if (is_file($f)) {
-                        @unlink($f);
-                    }
+        $this->withIndexLock($index, function () use ($index): void {
+            $path = $this->getStoragePath($index);
+            $dirPrefix = rtrim($path, '/') . '/';
+
+            foreach ($this->readers as $segPath => $reader) {
+                if (str_starts_with($segPath, $dirPrefix)) {
+                    $reader->close();
+                    unset($this->readers[$segPath]);
                 }
             }
-            @rmdir($path);
-        }
 
-        foreach ($this->readers as $segPath => $reader) {
-            if (str_starts_with($segPath, $path)) {
-                $reader->close();
-                unset($this->readers[$segPath]);
+            if (is_dir($path)) {
+                $files = glob($path . '/*');
+                if ($files) {
+                    foreach ($files as $f) {
+                        if (is_file($f)) {
+                            @unlink($f);
+                        }
+                    }
+                }
+                @rmdir($path);
             }
-        }
 
-        unset($this->manifests[$index], $this->manifestMtimes[$index]);
+            unset($this->manifests[$index], $this->manifestMtimes[$index]);
+        });
     }
 
     public function getStoragePath(string $index = ''): string

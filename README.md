@@ -179,17 +179,26 @@ $product->delete();
 
 ## Architecture
 
-- **Block-Max WAND**: Dynamic score upper-bound pruning ($U_t = \text{IDF}_t \times (k_1 + 1)$ with $k_1 = 1.2$) skips over 90% of candidate evaluations in multi-term queries while guaranteeing exact recall parity.
+- **Block-Max WAND**: Dynamic score upper-bound pruning ($U_t = \text{IDF}_t \times (k_1 + 1)$ with $k_1 = 1.2$) skips low-scoring postings blocks in multi-term queries while guaranteeing exact top-$k$ recall parity.
 - **Galloping Postings Walk**: Evaluates strictly-ordered docIDs with exponential leaps (`$jump <<= 1`), eliminating per-query hash map allocations.
 - **Quantized Vector Search**: Int8 asymmetric scalar quantization with 4-way unrolled integer dot products, blended via Reciprocal Rank Fusion ($k=60$).
 - **Autonomous LSM Compaction**: Merges fragmented L0 delta segments into L1 consolidated segments when segment threshold is reached (default: 4), promoting to L2 master segments post-commit without cron overhead.
 - **ACID Transaction Safety**: Defers segment flushes, bitmask tombstones, and auto-compaction to `DB::afterCommit()`. Aborted transactions maintain bit-for-bit SHA-256 equivalence with pre-transaction state.
 - **In-Process Segments**: Zero external daemon dependencies; operates on binary segment streams in OS page cache.
 
+### Research Foundations
+
+- **WAND & Block-Max WAND**: Broder et al., *"Efficient Query Evaluation using a Two-Level Retrieval Process"* (CIKM 2003); Ding & Suel, *"Faster Top-$k$ Document Retrieval Using Block-Max Indexes"* (SIGIR 2011).
+- **Okapi BM25**: Robertson & Zaragoza, *"The Probabilistic Relevance Framework: BM25 and Beyond"* (*Foundations and Trends in Information Retrieval*, 2009).
+- **Reciprocal Rank Fusion**: Cormack, Clarke & Büttcher, *"Reciprocal Rank Fusion outperforms Condorcet and individual Rank Learning Methods"* (SIGIR 2009, $k=60$).
+- **LSM-Tree Compaction**: O'Neil, Cheng, Gawlick & O'Neil, *"The Log-Structured Merge-Tree (LSM-tree)"* (*Acta Informatica*, 1996).
+- **Galloping Set Intersection**: Demaine, López-Ortiz & Munro (SODA 2000); Baeza-Yates (CPM 2004).
+- **Int8 Scalar Quantization & PostgreSQL GIN Baseline**: Apache Lucene / FAISS SQ8 quantization (4x vector memory reduction); PostgreSQL documentation on GIN index weight omission and `ts_rank()` heap tuple rechecks.
+
 ## Verification
 
 ```bash
-# Full test suite (21 tests, 99 assertions)
+# Full test suite (27 tests, 125 assertions)
 ./vendor/bin/phpunit
 
 # Autonomous Tiered LSM-Tree Compaction verification

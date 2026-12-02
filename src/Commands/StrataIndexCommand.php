@@ -24,6 +24,10 @@ final class StrataIndexCommand extends Command
 
         $table = (string) $this->option('table');
         $segmentSize = (int) $this->option('segment-size');
+        if ($segmentSize <= 0) {
+            $this->error('--segment-size must be greater than zero.');
+            return self::FAILURE;
+        }
 
         $totalDocs = DB::table($table)->count();
         if ($totalDocs === 0) {

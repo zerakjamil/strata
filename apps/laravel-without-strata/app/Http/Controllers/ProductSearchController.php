@@ -37,12 +37,14 @@ class ProductSearchController extends Controller
      */
     public function search(Request $request): JsonResponse
     {
-        $query = trim((string) $request->query('q', ''));
+        $validated = $this->validateSearchParams($request);
+        $query = trim((string) ($validated['q'] ?? ''));
         $builder = Product::query()->select(['id', 'title', 'slug', 'sku', 'price', 'status', 'in_stock']);
 
         if ($query !== '') {
             foreach (preg_split('/\s+/', $query) ?: [] as $term) {
-                $pattern = '%' . $term . '%';
+                $escaped = str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $term);
+                $pattern = '%' . $escaped . '%';
                 $builder->where(function (Builder $sub) use ($pattern): void {
                     $sub->where('title', 'ILIKE', $pattern)
                         ->orWhere('description', 'ILIKE', $pattern);
@@ -50,7 +52,7 @@ class ProductSearchController extends Controller
             }
         }
 
-        return $this->executeSearch($request, $builder, $query, 'Regular Eloquent SQL Search (ILIKE)', 'PostgreSQL-Eloquent-ILIKE', false);
+        return $this->executeSearch($validated, $builder, $query, 'Regular Eloquent SQL Search (ILIKE)', 'PostgreSQL-Eloquent-ILIKE', false);
     }
 
     /**
@@ -58,14 +60,20 @@ class ProductSearchController extends Controller
      */
     public function searchRanked(Request $request): JsonResponse
     {
-        $query = trim((string) $request->query('q', ''));
+        $validated = $this->validateSearchParams($request);
+        $query = trim((string) ($validated['q'] ?? ''));
+
+        if ($query === '') {
+            return $this->executeSearch($validated, Product::query()->whereRaw('1 = 0'), '', 'PostgreSQL GIN + ts_rank() via Eloquent', 'PostgreSQL-GIN-ts_rank', false);
+        }
+
         $builder = Product::query()
             ->select(['id', 'title', 'slug', 'sku', 'price', 'status', 'in_stock'])
             ->selectRaw("ts_rank(to_tsvector('english', title || ' ' || description), plainto_tsquery('english', ?)) AS _score", [$query])
             ->whereRaw("to_tsvector('english', title || ' ' || description) @@ plainto_tsquery('english', ?)", [$query])
             ->orderByDesc('_score');
 
-        return $this->executeSearch($request, $builder, $query, 'PostgreSQL GIN + ts_rank() via Eloquent', 'PostgreSQL-GIN-ts_rank', true);
+        return $this->executeSearch($validated, $builder, $query, 'PostgreSQL GIN + ts_rank() via Eloquent', 'PostgreSQL-GIN-ts_rank', true);
     }
 
     public function show(int $id): JsonResponse
@@ -98,18 +106,35 @@ class ProductSearchController extends Controller
         ]);
     }
 
+    /**
+     * @return array<string, mixed>
+     */
+    private function validateSearchParams(Request $request): array
+    {
+        return $request->validate([
+            'q' => ['nullable', 'string', 'max:500'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'offset' => ['nullable', 'integer', 'min:0', 'max:10000'],
+            'status' => ['nullable', 'string', 'max:64'],
+            'in_stock' => ['nullable', 'in:true,false,1,0'],
+        ]);
+    }
+
+    /**
+     * @param array<string, mixed> $validated
+     */
     private function executeSearch(
-        Request $request,
+        array $validated,
         Builder $builder,
         string $query,
         string $engineLabel,
         string $headerLabel,
         bool $ranked
     ): JsonResponse {
-        $limit = max(1, min(100, (int) $request->query('limit', 10)));
-        $offset = max(0, (int) $request->query('offset', 0));
-        $status = $request->query('status');
-        $inStock = $request->query('in_stock');
+        $limit = (int) ($validated['limit'] ?? 10);
+        $offset = (int) ($validated['offset'] ?? 0);
+        $status = $validated['status'] ?? null;
+        $inStock = $validated['in_stock'] ?? null;
 
         $filters = [];
         if ($status !== null && $status !== '') {

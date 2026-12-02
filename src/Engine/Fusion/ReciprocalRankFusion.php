@@ -8,21 +8,23 @@ final class ReciprocalRankFusion
 {
     public function __construct(
         private readonly int $k = 60
-    ) {}
+    ) {
+        if ($this->k <= 0) {
+            throw new \InvalidArgumentException('RRF smoothing constant k must be greater than zero.');
+        }
+    }
 
     /**
-     * Merge multiple ranked result lists into a single ranked list using Reciprocal Rank Fusion.
+     * Combine multiple ranked score maps using Reciprocal Rank Fusion: sum(1 / (k + rank)).
      *
-     * @param array<string, array<int, float>> $rankedLists Array of [rankingName => [docId => rawScore, ...]]
-     * @param int $limit Maximum number of results to return
-     * @return array<int, float> Map of [docId => rrfScore], sorted descending by rrfScore
+     * @param array<string, array<int, float>> $rankedLists
+     * @return array<int, float>
      */
     public function fuse(array $rankedLists, int $limit = 20): array
     {
         $rrfScores = [];
 
         foreach ($rankedLists as $list) {
-            // Sort list by score descending to get ranks
             arsort($list);
             $rank = 1;
 

@@ -24,7 +24,7 @@ Laravel Scout engine driver and fluent search builder. Binds Eloquent models to 
   - `public limit(int $limit): self`
   - `public offset(int $offset): self`
   - `public fast(bool $enable = true): self`
-  - `public get(): array`
+  - `public get(): \Illuminate\Support\Collection|array`
 
 ## Invariants
 - When an active database transaction is detected (`$conn->transactionLevel() > 0`), updates and deletions are deferred to `$conn->afterCommit($action)`.

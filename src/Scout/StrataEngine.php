@@ -38,7 +38,6 @@ final class StrataEngine extends Engine
                 continue;
             }
 
-            // Extract searchable text from array
             $textParts = [];
             foreach ($searchableData as $val) {
                 if (is_string($val)) {

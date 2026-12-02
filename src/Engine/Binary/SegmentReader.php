@@ -93,7 +93,7 @@ final class SegmentReader
 
     public function docCount(): int
     {
-        return $this->header->docCount - $this->header->deletedCount;
+        return max(0, $this->header->docCount - $this->tombstone->deletedCount());
     }
 
     private ?string $lastDelSig = null;
@@ -199,7 +199,6 @@ final class SegmentReader
 
         $this->syncDeltaTombstones();
 
-        // 1. Evaluate filter set (if any filters supplied)
         $filterDocIds = null;
         if (!empty($filters)) {
             $filterDocIds = $this->evaluateFilters($filters);
@@ -208,12 +207,10 @@ final class SegmentReader
             }
         }
 
-        // 2. Stage 1: Lexical Scoring with Early-Exit Pruning
         $tokens = $this->tokenizer->tokenize($query);
         $candidateScores = [];
 
         if (!empty($tokens)) {
-            // Match available tokens in dictionary using O(log N) stride binary search
             $matchedTerms = [];
             foreach ($tokens as $token) {
                 $entry = $this->getTermEntry($token);
@@ -223,7 +220,7 @@ final class SegmentReader
             }
 
             if (!empty($matchedTerms)) {
-                // Sort by document frequency ascending (least frequent / highest IDF term leads)
+                // Rarest term first minimizes anchor posting traversal.
                 uasort($matchedTerms, fn($a, $b) => $a['df'] <=> $b['df']);
 
                 $termKeys = array_keys($matchedTerms);
@@ -231,9 +228,8 @@ final class SegmentReader
                 $primaryEntry = $matchedTerms[$primaryTerm];
 
                 $primaryIdf = $this->bm25->idf($docCount, $primaryEntry['df']);
-                $primaryU = $primaryIdf * 2.2;
+                $primaryU = $this->bm25->maxTermScore($primaryIdf);
 
-                // Compute Segment-level Block-Max upper bound across all query terms
                 $maxSegmentScore = $primaryU;
                 $secondaryPostings = [];
                 $sumSecondaryU = 0.0;
@@ -242,9 +238,8 @@ final class SegmentReader
                     $secTerm = $termKeys[$t];
                     $secEntry = $matchedTerms[$secTerm];
                     $sIdf = $this->bm25->idf($docCount, $secEntry['df']);
-                    $sU = $sIdf * 2.2;
+                    $sU = $this->bm25->maxTermScore($sIdf);
 
-                    // Skip near-zero discriminative terms (corpus-wide stopwords with negligible IDF)
                     if ($sU < 0.01) {
                         continue;
                     }
@@ -264,7 +259,6 @@ final class SegmentReader
                     ];
                 }
 
-                // If this segment cannot beat the current global K-th best score, prune segment completely
                 if ($sharedTheta > 0.0 && $maxSegmentScore <= $sharedTheta) {
                     return [];
                 }
@@ -285,9 +279,9 @@ final class SegmentReader
                     }
 
                     $freq = $anchorFreqs[$i] ?? 1;
+                    // shortcut: inline BM25 without doc length norm (b=0) to avoid extra per-doc seek
                     $score = $primaryIdf * ($freq * 2.2) / ($freq + 1.2);
 
-                    // Accumulate all matched secondary terms via zero-allocation galloping two-pointer walk
                     $matchedSecondary = false;
                     foreach ($secondaryPostings as &$sec) {
                         $p = &$sec['ptr'];
@@ -429,12 +423,11 @@ final class SegmentReader
             $rankedDocIds = array_slice($vectorScores, 0, $neededCount, true);
         }
 
-        // 5. Materialize Results
         $results = [];
 
         foreach ($rankedDocIds as $docId => $score) {
+            $payload = $this->readDocStoreRecord($docId);
             if ($fastPath) {
-                $payload = $this->readDocStoreRecord($docId);
                 if ($payload !== null) {
                     unset($payload['_text'], $payload['_filters']);
                     $payload['_score'] = round($score, 4);
@@ -443,7 +436,7 @@ final class SegmentReader
                 }
             } else {
                 $results[] = [
-                    'id' => $docId,
+                    'id' => $payload['id'] ?? $docId,
                     '_score' => round($score, 4),
                 ];
             }
@@ -452,13 +445,12 @@ final class SegmentReader
         return $results;
     }
 
-    /**
-     * Read postings list at given relative byte offset.
-     * Returns: [array<int, int> $docIds, array<int, int> $freqs]
-     */
     /** @var array<int, array{0: array<int, int>, 1: array<int, int>}> */
     private array $postingsCache = [];
 
+    /**
+     * Read postings list at given relative byte offset: [docIds, freqs].
+     */
     private function readPostings(int $postingsOffset): array
     {
         if (isset($this->postingsCache[$postingsOffset])) {

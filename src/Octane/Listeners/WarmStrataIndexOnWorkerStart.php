@@ -10,7 +10,6 @@ final class WarmStrataIndexOnWorkerStart
 {
     public function handle(mixed $event): void
     {
-        // Warm the active segments in memory on worker start
         try {
             Strata::search('products', query: 'warmup', limit: 1);
         } catch (\Throwable) {

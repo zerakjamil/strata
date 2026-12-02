@@ -7,8 +7,10 @@ Primary package root providing the main `Strata` search engine coordinator class
 - `Strata\Strata`: Main engine coordinator.
   - `public index(string $indexName): StrataBuilder`
   - `public search(string $index, string $query = '', ?string $queryVector = null, array $filters = [], int $limit = 20, int $offset = 0, bool $fastPath = true): array`
-  - `public deleteKeys(array $keys, string $index = 'default'): void`
-  - `public getManifest(string $index = 'default'): Manifest`
+  - `public deleteKeys(array $keys, string $index = 'default'): int`
+  - `public compact(string $index = 'default', int $targetLevel = 1, ?array $segmentPaths = null): ?string`
+  - `public autoCompact(string $index = 'default', ?int $threshold = null): bool`
+  - `public getManifest(string $index = 'default', bool $forceReload = false): Manifest`
   - `public deleteIndex(string $index): void`
   - `public getStoragePath(string $index = ''): string`
 - `Strata\StrataServiceProvider`: Laravel service provider binding singletons and registering console commands.

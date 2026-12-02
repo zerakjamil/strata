@@ -30,16 +30,13 @@ final class TombstoneBitmask
             return;
         }
 
-        $byteIdx = $docId >> 3; // $docId / 8
-        $bitIdx = $docId & 7;   // $docId % 8
+        $byteIdx = $docId >> 3;
+        $bitIdx = $docId & 7;
 
         $current = ord($this->bitmask[$byteIdx]);
         $this->bitmask[$byteIdx] = chr($current | (1 << $bitIdx));
     }
 
-    /**
-     * Check if a document ID is marked as deleted.
-     */
     public function isDeleted(int $docId): bool
     {
         if ($docId < 0 || $docId >= $this->capacity) {
@@ -63,24 +60,17 @@ final class TombstoneBitmask
         }
     }
 
-    /**
-     * Get the raw binary bitmask string.
-     */
     public function toBinary(): string
     {
         return $this->bitmask;
     }
 
-    /**
-     * Count total deleted documents in the mask.
-     */
     public function deletedCount(): int
     {
         $count = 0;
         $len = strlen($this->bitmask);
         for ($i = 0; $i < $len; $i++) {
             $byte = ord($this->bitmask[$i]);
-            // Popcount 8-bit
             while ($byte > 0) {
                 $count += ($byte & 1);
                 $byte >>= 1;

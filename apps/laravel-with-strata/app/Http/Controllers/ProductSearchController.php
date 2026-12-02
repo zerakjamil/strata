@@ -42,11 +42,21 @@ class ProductSearchController extends Controller
      */
     public function search(Request $request): JsonResponse
     {
-        $query = trim((string) $request->query('q', ''));
-        $limit = max(1, min(100, (int) $request->query('limit', 10)));
-        $offset = max(0, (int) $request->query('offset', 0));
-        $status = $request->query('status');
-        $inStock = $request->query('in_stock');
+        $validated = $request->validate([
+            'q' => ['nullable', 'string', 'max:500'],
+            'index' => ['nullable', 'string', 'alpha_dash', 'max:64'],
+            'limit' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'offset' => ['nullable', 'integer', 'min:0', 'max:10000'],
+            'status' => ['nullable', 'string', 'max:64'],
+            'in_stock' => ['nullable', 'in:true,false,1,0'],
+        ]);
+
+        $query = trim((string) ($validated['q'] ?? ''));
+        $index = (string) ($validated['index'] ?? 'products');
+        $limit = (int) ($validated['limit'] ?? 10);
+        $offset = (int) ($validated['offset'] ?? 0);
+        $status = $validated['status'] ?? null;
+        $inStock = $validated['in_stock'] ?? null;
 
         $filters = [];
         if ($status !== null && $status !== '') {
@@ -58,7 +68,7 @@ class ProductSearchController extends Controller
 
         $t0 = hrtime(true);
 
-        $results = Strata::index('products')
+        $results = Strata::index($index)
             ->query($query)
             ->filter($filters)
             ->limit($limit)
@@ -72,13 +82,13 @@ class ProductSearchController extends Controller
             'data' => $results->values(),
             'meta' => [
                 'project' => 'laravel-with-strata',
-                'engine' => 'Strata::index("products") [Block-Max WAND]',
+                'engine' => "Strata::index(\"{$index}\") [Block-Max WAND]",
                 'query' => $query,
                 'filters' => $filters,
                 'limit' => $limit,
                 'offset' => $offset,
                 'count' => $results->count(),
-                'ranked' => true,
+                'ranked' => $query !== '',
                 'latency_ms' => $latencyMs,
             ],
         ])->header('X-Search-Engine', 'ayewar-strata')

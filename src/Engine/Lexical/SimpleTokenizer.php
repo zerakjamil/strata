@@ -22,23 +22,18 @@ final class SimpleTokenizer implements TokenizerInterface
         'where' => true, 'who' => true, 'will' => true, 'with' => true,
     ];
 
-    /**
-     * @param bool $removeStopWords
-     */
     public function __construct(
         private readonly bool $removeStopWords = true
     ) {}
 
     /**
-     * Tokenize text into an array of normalized token strings.
+     * Tokenize UTF-8 text into lowercase terms of at least two characters.
      *
-     * @param string $text
      * @return array<string>
      */
     public function tokenize(string $text): array
     {
         $normalized = mb_strtolower($text, 'UTF-8');
-        // Replace all non-alphanumeric unicode characters with spaces
         $cleaned = preg_replace('/[^\p{L}\p{N}]+/u', ' ', $normalized);
 
         if ($cleaned === null || trim($cleaned) === '') {
@@ -49,8 +44,7 @@ final class SimpleTokenizer implements TokenizerInterface
         $tokens = [];
 
         foreach ($parts as $p) {
-            $len = strlen($p);
-            if ($len < 2) {
+            if (mb_strlen($p, 'UTF-8') < 2) {
                 continue;
             }
 

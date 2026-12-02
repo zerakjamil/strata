@@ -116,6 +116,12 @@ final class SegmentBinaryTest extends TestCase
         $this->assertTrue($readerFresh->isDeleted(0));
         $this->assertFalse($readerFresh->isDeleted(1));
         $this->assertTrue($readerFresh->isDeleted(2));
+        $this->assertSame(1, $readerFresh->docCount());
+
+        // Non-fastPath search must still return canonical external IDs, not local segment offsets
+        $nonFast = $readerFresh->search(query: 'beta', fastPath: false);
+        $this->assertCount(1, $nonFast);
+        $this->assertSame(2, $nonFast[0]['id']);
 
         @unlink(substr($this->tempFile, 0, -4) . '.del');
     }
