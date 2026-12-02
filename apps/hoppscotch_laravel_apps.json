@@ -1,0 +1,249 @@
+[
+  {
+    "v": 2,
+    "name": "Laravel WITH Strata (Port 8001)",
+    "folders": [],
+    "requests": [
+      {
+        "v": "1",
+        "name": "1. Health Check (Strata + Postgres)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8001/api/health",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "2. Strata Search: Mechanical Keyboard",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8001/api/products/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "mechanical keyboard", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "3. Strata Search: Rare Needle in 2M Rows",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8001/api/products/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "wireless mouse repudiandae", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "4. Strata Search: Filtered (Ergonomic Chair, Active, In Stock)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8001/api/products/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "ergonomic chair", "active": true },
+          { "key": "status", "value": "active", "active": true },
+          { "key": "in_stock", "value": "true", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "5. Strata Deep Pagination (offset=100, limit=50)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8001/api/products/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "wireless keyboard", "active": true },
+          { "key": "offset", "value": "100", "active": true },
+          { "key": "limit", "value": "50", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "6. Package Built-In Route (/api/strata/search)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8001/api/strata/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "mechanical keyboard", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "7. Show Single Product (Shared Postgres DB)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8001/api/products/38",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      }
+    ]
+  },
+  {
+    "v": 2,
+    "name": "Laravel WITHOUT Strata (Port 8002)",
+    "folders": [],
+    "requests": [
+      {
+        "v": "1",
+        "name": "1. Health Check (Postgres Only)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8002/api/health",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "2. Regular SQL Search (ILIKE): Mechanical Keyboard",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8002/api/products/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "mechanical keyboard", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "3. Regular SQL Search (ILIKE): Rare Needle in 2M Rows",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8002/api/products/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "wireless mouse repudiandae", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "4. Regular SQL Search (ILIKE): Filtered (Ergonomic Chair)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8002/api/products/search",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "ergonomic chair", "active": true },
+          { "key": "status", "value": "active", "active": true },
+          { "key": "in_stock", "value": "true", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "5. Postgres Ranked GIN Search (ts_rank): Mechanical Keyboard",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8002/api/products/search-ranked",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "mechanical keyboard", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "6. Postgres Ranked GIN Search (ts_rank): Filtered Ergonomic Chair",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8002/api/products/search-ranked",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [
+          { "key": "q", "value": "ergonomic chair", "active": true },
+          { "key": "status", "value": "active", "active": true },
+          { "key": "in_stock", "value": "true", "active": true },
+          { "key": "limit", "value": "10", "active": true }
+        ],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      },
+      {
+        "v": "1",
+        "name": "7. Show Single Product (Shared Postgres DB)",
+        "method": "GET",
+        "endpoint": "http://127.0.0.1:8002/api/products/38",
+        "headers": [
+          { "key": "Accept", "value": "application/json", "active": true }
+        ],
+        "params": [],
+        "body": { "contentType": null, "body": null },
+        "preRequestScript": "",
+        "testScript": "",
+        "auth": { "authType": "inherit", "authActive": true }
+      }
+    ]
+  }
+]

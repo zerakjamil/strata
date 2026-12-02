@@ -186,8 +186,14 @@ final class SegmentWriter
             mkdir($dir, 0755, true);
         }
 
-        file_put_contents($tempPath, $fullBinary);
-        rename($tempPath, $filePath);
+        if (@file_put_contents($tempPath, $fullBinary) === false) {
+            @unlink($tempPath);
+            throw new \RuntimeException("Failed to write temporary segment file: {$tempPath}");
+        }
+        if (!@rename($tempPath, $filePath)) {
+            @unlink($tempPath);
+            throw new \RuntimeException("Failed to atomically rename segment file to: {$filePath}");
+        }
 
         return $header;
     }

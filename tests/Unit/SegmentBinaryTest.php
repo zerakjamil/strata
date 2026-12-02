@@ -78,5 +78,45 @@ final class SegmentBinaryTest extends TestCase
         // 3. Fast-Path payload projection
         $this->assertSame(129.99, $results[0]['price']);
         $this->assertArrayHasKey('_score', $results[0]);
+
+        // 4. Vector-only search (empty lexical query)
+        $queryVec = $quantizer->quantize(array_pad([0.05, 0.95], 384, 0.0));
+        $vectorOnly = $reader->search(query: '', queryVector: $queryVec, limit: 2);
+        $this->assertCount(2, $vectorOnly);
+        $this->assertSame('Gaming Mouse', $vectorOnly[0]['title']);
+
+        // 5. Filter-only search (empty lexical query + no vector)
+        $filterOnly = $reader->search(query: '', filters: ['status' => 'inactive']);
+        $this->assertCount(1, $filterOnly);
+        $this->assertSame('Ergonomic Chair', $filterOnly[0]['title']);
+    }
+
+    public function testZeroVectorDimensionGuardAndAtomicTombstoneMerge(): void
+    {
+        $writer = new SegmentWriter();
+        $docs = [
+            ['id' => 1, 'text' => 'Alpha item', 'payload' => ['id' => 1, 'title' => 'Alpha']],
+            ['id' => 2, 'text' => 'Beta item', 'payload' => ['id' => 2, 'title' => 'Beta']],
+            ['id' => 3, 'text' => 'Gamma item', 'payload' => ['id' => 3, 'title' => 'Gamma']],
+        ];
+        $writer->write($this->tempFile, $docs, 0);
+
+        $readerA = SegmentReader::open($this->tempFile);
+        $readerB = SegmentReader::open($this->tempFile);
+
+        // Must not throw ValueError when vectorDimension === 0
+        $res = $readerA->search(query: 'alpha', queryVector: str_repeat("\x01", 8));
+        $this->assertCount(1, $res);
+
+        // Two independent readers marking different docs deleted must merge without clobbering
+        $readerA->markDeletedByDocId(0);
+        $readerB->markDeletedByDocId(2);
+
+        $readerFresh = SegmentReader::open($this->tempFile);
+        $this->assertTrue($readerFresh->isDeleted(0));
+        $this->assertFalse($readerFresh->isDeleted(1));
+        $this->assertTrue($readerFresh->isDeleted(2));
+
+        @unlink(substr($this->tempFile, 0, -4) . '.del');
     }
 }

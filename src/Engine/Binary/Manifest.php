@@ -31,25 +31,25 @@ final class Manifest
             return new self();
         }
 
-        $raw = file_get_contents($manifestPath);
+        $raw = @file_get_contents($manifestPath);
         if ($raw === false) {
-            return new self();
+            throw new \RuntimeException("Failed to read manifest file: {$manifestPath}");
         }
 
         $data = json_decode($raw, true);
         if (!is_array($data)) {
-            return new self();
+            throw new \RuntimeException("Corrupted manifest JSON: {$manifestPath}");
         }
 
         $dir = dirname($manifestPath);
         $segments = $data['segments'] ?? [];
 
-        // Automatic Environment Portability: If recorded path does not exist, resolve relative to manifest directory
+        // Prefer segment files co-located beside manifest.json so clones/containers stay portable
         foreach ($segments as &$seg) {
-            if (!empty($seg['path']) && !file_exists($seg['path'])) {
-                $candidate = $dir . '/' . basename($seg['path']);
-                if (file_exists($candidate)) {
-                    $seg['path'] = $candidate;
+            if (!empty($seg['path'])) {
+                $localCandidate = $dir . '/' . basename($seg['path']);
+                if (file_exists($localCandidate)) {
+                    $seg['path'] = $localCandidate;
                 }
             }
         }
@@ -63,7 +63,7 @@ final class Manifest
     }
 
     /**
-     * Save manifest atomically to path.
+     * Save manifest atomically to path under an advisory file lock.
      */
     public function save(string $manifestPath): void
     {
@@ -81,9 +81,32 @@ final class Manifest
             'updated_at' => time(),
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
 
-        $temp = $manifestPath . '.tmp.' . bin2hex(random_bytes(4));
-        file_put_contents($temp, $json);
-        rename($temp, $manifestPath);
+        if ($json === false) {
+            throw new \RuntimeException("Failed to encode manifest JSON: {$manifestPath}");
+        }
+
+        $lockPath = sys_get_temp_dir() . '/strata_manifest_' . sha1($manifestPath) . '.lock';
+        $lockFp = @fopen($lockPath, 'c+');
+        if ($lockFp !== false) {
+            flock($lockFp, LOCK_EX);
+        }
+
+        try {
+            $temp = $manifestPath . '.tmp.' . bin2hex(random_bytes(4));
+            if (@file_put_contents($temp, $json) === false) {
+                @unlink($temp);
+                throw new \RuntimeException("Failed to write temporary manifest: {$temp}");
+            }
+            if (!@rename($temp, $manifestPath)) {
+                @unlink($temp);
+                throw new \RuntimeException("Failed to atomically replace manifest: {$manifestPath}");
+            }
+        } finally {
+            if ($lockFp !== false) {
+                flock($lockFp, LOCK_UN);
+                fclose($lockFp);
+            }
+        }
     }
 
     /**

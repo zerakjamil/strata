@@ -34,7 +34,7 @@ final class StrataHttpHandler
             $host = getenv('DB_HOST') ?: '127.0.0.1';
             $port = getenv('DB_PORT') ?: '5432';
             $dbname = getenv('DB_DATABASE') ?: 'strata_bench';
-            $user = getenv('DB_USERNAME') ?: 'zerakjamil';
+            $user = getenv('DB_USERNAME') ?: (getenv('USER') ?: 'postgres');
             $pass = getenv('DB_PASSWORD') ?: '';
 
             $dsn = "pgsql:host={$host};port={$port};dbname={$dbname}";

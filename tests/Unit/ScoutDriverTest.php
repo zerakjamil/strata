@@ -143,4 +143,19 @@ final class ScoutDriverTest extends TestCase
         // Clean up
         @rmdir($tempDir);
     }
+
+    public function testCreateIndexInitializesManifestWithoutMissingImportError(): void
+    {
+        $tempDir = sys_get_temp_dir() . '/strata_create_' . uniqid();
+        $strata = new Strata(['path' => $tempDir]);
+        $engine = new StrataEngine($strata);
+
+        $engine->createIndex('fresh_idx');
+        $manifestFile = $tempDir . '/fresh_idx/manifest.json';
+        $this->assertFileExists($manifestFile);
+
+        @unlink($manifestFile);
+        @rmdir($tempDir . '/fresh_idx');
+        @rmdir($tempDir);
+    }
 }

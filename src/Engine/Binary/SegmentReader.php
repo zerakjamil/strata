@@ -96,7 +96,7 @@ final class SegmentReader
         return $this->header->docCount - $this->header->deletedCount;
     }
 
-    private ?int $lastDelMtime = null;
+    private ?string $lastDelSig = null;
 
     public function isDeleted(int $docId): bool
     {
@@ -105,22 +105,62 @@ final class SegmentReader
 
     public function markDeletedByDocId(int $docId): void
     {
-        $this->tombstone->markDeleted($docId);
         $delPath = substr($this->filePath, 0, -4) . '.del';
-        file_put_contents($delPath, $this->tombstone->toBinary(), LOCK_EX);
-        $this->lastDelMtime = filemtime($delPath) ?: time();
+        $lockPath = sys_get_temp_dir() . '/strata_del_' . sha1($delPath) . '.lock';
+        $lockFp = @fopen($lockPath, 'c+');
+        if ($lockFp !== false) {
+            flock($lockFp, LOCK_EX);
+        }
+
+        try {
+            // Merge concurrent workers' tombstones before writing so deletes never clobber one another
+            clearstatcache(true, $delPath);
+            if (file_exists($delPath)) {
+                $existing = @file_get_contents($delPath);
+                if (is_string($existing) && $existing !== '') {
+                    $this->tombstone->merge($existing);
+                }
+            }
+
+            $this->tombstone->markDeleted($docId);
+
+            $temp = $delPath . '.tmp.' . bin2hex(random_bytes(4));
+            if (@file_put_contents($temp, $this->tombstone->toBinary()) === false) {
+                @unlink($temp);
+                throw new \RuntimeException("Failed to write temporary tombstone file: {$temp}");
+            }
+            if (!@rename($temp, $delPath)) {
+                @unlink($temp);
+                throw new \RuntimeException("Failed to atomically replace tombstone file: {$delPath}");
+            }
+
+            clearstatcache(true, $delPath);
+            $stat = @stat($delPath);
+            $this->lastDelSig = $stat ? ($stat['mtime'] . '_' . $stat['size'] . '_' . $stat['ino']) : null;
+        } finally {
+            if ($lockFp !== false) {
+                flock($lockFp, LOCK_UN);
+                fclose($lockFp);
+            }
+        }
     }
 
     private function syncDeltaTombstones(): void
     {
         $delPath = substr($this->filePath, 0, -4) . '.del';
-        if (file_exists($delPath)) {
-            $mtime = filemtime($delPath) ?: 0;
-            if ($this->lastDelMtime === null || $mtime > $this->lastDelMtime) {
-                $delRaw = (string) file_get_contents($delPath);
+        clearstatcache(true, $delPath);
+        $stat = @stat($delPath);
+        if ($stat === false) {
+            return;
+        }
+
+        $sig = $stat['mtime'] . '_' . $stat['size'] . '_' . $stat['ino'];
+        if ($this->lastDelSig === null || $sig !== $this->lastDelSig) {
+            $delRaw = @file_get_contents($delPath);
+            if (is_string($delRaw) && $delRaw !== '') {
                 $this->tombstone->merge($delRaw);
-                $this->lastDelMtime = $mtime;
             }
+            $this->lastDelSig = $sig;
         }
     }
 
@@ -298,28 +338,84 @@ final class SegmentReader
             }
         }
 
-        // 3. Stage 2: Quantized Vector Similarity (Gated on top candidates)
+        // 2b. Filter-Only Fallback when no query text or vector is provided
+        $neededCount = $limit + $offset;
+        if (empty($tokens) && $queryVector === null && $filterDocIds !== null) {
+            foreach ($filterDocIds as $docId => $_) {
+                if ($this->tombstone->isDeleted($docId)) {
+                    continue;
+                }
+                $candidateScores[$docId] = 1.0;
+                if ($neededCount > 0 && count($candidateScores) >= $neededCount) {
+                    break;
+                }
+            }
+        }
+
+        // 3. Stage 2: Quantized Vector Similarity (Hybrid re-rank or Vector-only scan)
         $vectorScores = [];
-        if ($queryVector !== null && strlen($queryVector) >= $this->header->vectorDimension) {
-            $dim = $this->header->vectorDimension;
-            $vecSectionOffset = $this->header->vectorsOffset;
+        $dim = $this->header->vectorDimension;
+        if ($queryVector !== null && $dim > 0 && strlen($queryVector) >= $dim) {
+            $unpackedQuery = DotProduct::unpackVector($queryVector, $dim);
+            if ($unpackedQuery !== null) {
+                $vecSectionOffset = $this->header->vectorsOffset;
+                $zeroVec = str_repeat("\0", $dim);
 
-            if (!empty($candidateScores)) {
-                arsort($candidateScores);
-                $gatedCandidateIds = array_slice(array_keys($candidateScores), 0, min(100, ($limit + $offset) * 2));
+                if (!empty($candidateScores)) {
+                    arsort($candidateScores);
+                    $gatedCandidateIds = array_slice(array_keys($candidateScores), 0, min(100, max(1, $neededCount) * 2));
 
-                foreach ($gatedCandidateIds as $cId) {
-                    $docVecOffset = $vecSectionOffset + ($cId * $dim);
-                    fseek($this->stream, $docVecOffset);
-                    $docVecBytes = (string) fread($this->stream, $dim);
-                    $vectorScores[$cId] = DotProduct::similarity($queryVector, $docVecBytes, $dim);
+                    foreach ($gatedCandidateIds as $cId) {
+                        $docVecOffset = $vecSectionOffset + ($cId * $dim);
+                        fseek($this->stream, $docVecOffset);
+                        $docVecBytes = (string) fread($this->stream, $dim);
+                        if ($docVecBytes !== $zeroVec) {
+                            $vectorScores[$cId] = DotProduct::similarityPrepacked($unpackedQuery, $docVecBytes, $dim);
+                        }
+                    }
+                } elseif ($filterDocIds !== null) {
+                    foreach ($filterDocIds as $cId => $_) {
+                        if ($this->tombstone->isDeleted($cId)) {
+                            continue;
+                        }
+                        fseek($this->stream, $vecSectionOffset + ($cId * $dim));
+                        $docVecBytes = (string) fread($this->stream, $dim);
+                        if ($docVecBytes !== $zeroVec) {
+                            $vectorScores[$cId] = DotProduct::similarityPrepacked($unpackedQuery, $docVecBytes, $dim);
+                        }
+                    }
+                } else {
+                    // Batched sequential read avoids millions of fseek/fread syscalls on vector-only queries
+                    $batchSize = 4096;
+                    fseek($this->stream, $vecSectionOffset);
+                    for ($start = 0; $start < $docCount; $start += $batchSize) {
+                        $count = min($batchSize, $docCount - $start);
+                        $chunk = fread($this->stream, $count * $dim);
+                        if ($chunk === false || $chunk === '') {
+                            break;
+                        }
+                        $actualCount = intdiv(strlen($chunk), $dim);
+                        for ($i = 0; $i < $actualCount; $i++) {
+                            $cId = $start + $i;
+                            if ($this->tombstone->isDeleted($cId)) {
+                                continue;
+                            }
+                            $docVecBytes = substr($chunk, $i * $dim, $dim);
+                            if ($docVecBytes !== $zeroVec) {
+                                $vectorScores[$cId] = DotProduct::similarityPrepacked($unpackedQuery, $docVecBytes, $dim);
+                            }
+                        }
+                        if ($neededCount > 0 && count($vectorScores) > ($neededCount * 8)) {
+                            arsort($vectorScores);
+                            $vectorScores = array_slice($vectorScores, 0, $neededCount, true);
+                        }
+                    }
                 }
             }
         }
 
         // 4. Stage 3: Fusion or Single Ranking
         $rankedDocIds = [];
-        $neededCount = $limit + $offset;
         if (!empty($candidateScores) && !empty($vectorScores)) {
             $rankedDocIds = $this->rrf->fuse([
                 'bm25' => $candidateScores,
@@ -328,6 +424,9 @@ final class SegmentReader
         } elseif (!empty($candidateScores)) {
             arsort($candidateScores);
             $rankedDocIds = array_slice($candidateScores, 0, $neededCount, true);
+        } elseif (!empty($vectorScores)) {
+            arsort($vectorScores);
+            $rankedDocIds = array_slice($vectorScores, 0, $neededCount, true);
         }
 
         // 5. Materialize Results

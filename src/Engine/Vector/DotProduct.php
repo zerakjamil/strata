@@ -18,15 +18,46 @@ final class DotProduct
      */
     public static function similarity(string $v1, string $v2, int $dimensions): float
     {
-        $a = unpack('c*', substr($v1, 0, $dimensions));
-        $b = unpack('c*', substr($v2, 0, $dimensions));
+        $a = self::unpackVector($v1, $dimensions);
+        if ($a === null) {
+            return 0.0;
+        }
 
-        if ($a === false || $b === false) {
+        return self::similarityPrepacked($a, $v2, $dimensions);
+    }
+
+    /**
+     * Unpack a binary int8 vector once for repeated comparisons.
+     *
+     * @return array<int, int>|null
+     */
+    public static function unpackVector(string $v1, int $dimensions): ?array
+    {
+        if ($dimensions <= 0 || strlen($v1) < $dimensions) {
+            return null;
+        }
+
+        $a = unpack('c*', substr($v1, 0, $dimensions));
+        return $a === false ? null : $a;
+    }
+
+    /**
+     * Compute cosine similarity using a pre-unpacked query vector.
+     *
+     * @param array<int, int> $a
+     */
+    public static function similarityPrepacked(array $a, string $v2, int $dimensions): float
+    {
+        if ($dimensions <= 0 || strlen($v2) < $dimensions) {
+            return 0.0;
+        }
+
+        $b = unpack('c*', substr($v2, 0, $dimensions));
+        if ($b === false) {
             return 0.0;
         }
 
         $dot = 0;
-        // Fast 4x unrolled dot-product loop
         $limit = $dimensions - ($dimensions % 4);
         for ($i = 1; $i <= $limit; $i += 4) {
             $dot += ($a[$i] * $b[$i])

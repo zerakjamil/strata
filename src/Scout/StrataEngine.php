@@ -6,8 +6,10 @@ namespace Strata\Scout;
 
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Laravel\Scout\Builder;
 use Laravel\Scout\Engines\Engine;
+use Strata\Engine\Binary\Manifest;
 use Strata\Engine\Binary\SegmentWriter;
 use Strata\Strata;
 
@@ -68,9 +70,6 @@ final class StrataEngine extends Engine
         $keys = $models->map(fn($m) => $m->getScoutKey())->all();
 
         $updateAction = function () use ($keys, $indexName, $documents): void {
-            // Tombstone previous versions in existing segments to prevent duplicates
-            $this->strata->deleteKeys($keys, $indexName);
-
             $writer = new SegmentWriter();
             $storageDir = $this->strata->getStoragePath($indexName);
             if (!is_dir($storageDir)) {
@@ -79,53 +78,35 @@ final class StrataEngine extends Engine
             $segName = 'seg_' . time() . '_' . bin2hex(random_bytes(3)) . '.seg';
             $segPath = $storageDir . '/' . $segName;
 
+            // Write the new segment BEFORE tombstoning old keys or mutating manifest
             $writer->write($segPath, $documents);
 
-            $manifest = $this->strata->getManifest($indexName);
-            $manifest->addSegment($segPath, count($documents), level: 0);
-            $manifest->save($storageDir . '/manifest.json');
+            $this->strata->withIndexLock($indexName, function () use ($keys, $indexName, $segPath, $storageDir, $documents): void {
+                $this->strata->deleteKeys($keys, $indexName);
 
-            // Autonomous Compaction: Check threshold and auto-compact L0 segments
-            $autoCompact = true;
-            $threshold = 4;
-            try {
-                if (function_exists('config')) {
-                    $autoCompact = (bool)config('strata.auto_compact', true);
-                    $threshold = (int)config('strata.compaction_threshold', 4);
-                }
-            } catch (\Throwable) {
+                $manifest = $this->strata->getManifest($indexName, forceReload: true);
+                $manifest->addSegment($segPath, count($documents), level: 0);
+                $manifest->save($storageDir . '/manifest.json');
+
                 $autoCompact = true;
                 $threshold = 4;
-            }
+                try {
+                    if (function_exists('config')) {
+                        $autoCompact = (bool)config('strata.auto_compact', true);
+                        $threshold = (int)config('strata.compaction_threshold', 4);
+                    }
+                } catch (\Throwable) {
+                    $autoCompact = true;
+                    $threshold = 4;
+                }
 
-            if ($autoCompact) {
-                $this->strata->autoCompact($indexName, $threshold);
-            }
+                if ($autoCompact) {
+                    $this->strata->autoCompact($indexName, $threshold);
+                }
+            });
         };
 
-        $firstModel = $models->first();
-        $conn = null;
-        try {
-            if (is_object($firstModel) && method_exists($firstModel, 'getConnection')) {
-                $conn = $firstModel->getConnection();
-            }
-        } catch (\Throwable) {
-            $conn = null;
-        }
-
-        if ($conn === null && class_exists(DB::class)) {
-            try {
-                $conn = DB::connection();
-            } catch (\Throwable) {
-                $conn = null;
-            }
-        }
-
-        if ($conn !== null && method_exists($conn, 'transactionLevel') && $conn->transactionLevel() > 0) {
-            $conn->afterCommit($updateAction);
-        } else {
-            $updateAction();
-        }
+        $this->deferOrExecute($models, $updateAction);
     }
 
     /**
@@ -143,10 +124,20 @@ final class StrataEngine extends Engine
         $keys = $models->map(fn($m) => $m->getScoutKey())->all();
         $indexName = $models->first()->searchableAs();
 
-        $action = function () use ($keys, $indexName) {
+        $action = function () use ($keys, $indexName): void {
             $this->strata->deleteKeys($keys, $indexName);
         };
 
+        $this->deferOrExecute($models, $action);
+    }
+
+    /**
+     * Defer index mutation until database commit when running inside an active SQL transaction.
+     *
+     * @param Collection<int, Model> $models
+     */
+    private function deferOrExecute(Collection $models, callable $action): void
+    {
         $firstModel = $models->first();
         $conn = null;
         try {
@@ -157,7 +148,7 @@ final class StrataEngine extends Engine
             $conn = null;
         }
 
-        if ($conn === null && class_exists(DB::class)) {
+        if ($conn === null) {
             try {
                 $conn = DB::connection();
             } catch (\Throwable) {

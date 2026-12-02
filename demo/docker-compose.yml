@@ -7,18 +7,19 @@ services:
     restart: unless-stopped
     command: ["php", "demo/strata-server.php"]
     environment:
-      STRATA_PATH: /app/vendor/orchestra/testbench-core/laravel/storage/strata
+      PORT: "80"
+      STRATA_PATH: /app/storage/strata
       DB_HOST: host.docker.internal
       DB_PORT: 5432
       DB_DATABASE: strata_bench
-      DB_USERNAME: zerakjamil
+      DB_USERNAME: postgres
       DB_PASSWORD: ""
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:
       - "8001:80"
     volumes:
-      - ../vendor/orchestra/testbench-core/laravel/storage/strata:/app/vendor/orchestra/testbench-core/laravel/storage/strata:ro
+      - ../apps/laravel-with-strata/storage/strata:/app/storage/strata:rw
 
   postgres-baseline-api:
     build:
@@ -31,7 +32,7 @@ services:
       DB_HOST: host.docker.internal
       DB_PORT: 5432
       DB_DATABASE: strata_bench
-      DB_USERNAME: zerakjamil
+      DB_USERNAME: postgres
       DB_PASSWORD: ""
     extra_hosts:
       - "host.docker.internal:host-gateway"

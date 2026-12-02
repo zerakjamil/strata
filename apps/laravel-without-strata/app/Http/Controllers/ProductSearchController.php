@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Product;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -12,14 +13,22 @@ class ProductSearchController extends Controller
 {
     public function health(): JsonResponse
     {
-        DB::selectOne('SELECT 1 AS ok');
+        try {
+            DB::selectOne('SELECT 1 AS ok');
+        } catch (\Throwable) {
+            return response()->json([
+                'status' => 'unhealthy',
+                'project' => 'laravel-without-strata',
+                'error' => 'Database unavailable',
+            ], 503);
+        }
 
         return response()->json([
             'status' => 'healthy',
             'project' => 'laravel-without-strata',
             'laravel_version' => app()->version(),
             'engine' => 'Regular Eloquent SQL Search (ILIKE / PostgreSQL FTS)',
-            'database' => config('database.default') . ':' . config('database.connections.pgsql.database'),
+            'database' => config('database.default') . ':' . config('database.connections.' . config('database.default') . '.database'),
         ]);
     }
 
@@ -62,7 +71,21 @@ class ProductSearchController extends Controller
     public function show(int $id): JsonResponse
     {
         $t0 = hrtime(true);
-        $product = Product::findOrFail($id);
+
+        try {
+            $product = Product::findOrFail($id);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => 'Product not found',
+                'project' => 'laravel-without-strata',
+            ], 404);
+        } catch (\Throwable) {
+            return response()->json([
+                'error' => 'Database unavailable',
+                'project' => 'laravel-without-strata',
+            ], 503);
+        }
+
         $latencyMs = round((hrtime(true) - $t0) / 1_000_000.0, 3);
 
         return response()->json([
@@ -100,7 +123,15 @@ class ProductSearchController extends Controller
         }
 
         $t0 = hrtime(true);
-        $results = $builder->offset($offset)->limit($limit)->get();
+        try {
+            $results = $builder->offset($offset)->limit($limit)->get();
+        } catch (\Throwable) {
+            return response()->json([
+                'error' => 'Database unavailable',
+                'project' => 'laravel-without-strata',
+                'engine' => $engineLabel,
+            ], 503);
+        }
         $latencyMs = round((hrtime(true) - $t0) / 1_000_000.0, 3);
 
         return response()->json([

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -12,18 +13,28 @@ class ProductSearchController extends Controller
 {
     public function health(): JsonResponse
     {
-        DB::selectOne('SELECT 1 AS ok');
         $manifest = Strata::getManifest('products');
+        $dbHealthy = true;
+        $dbError = null;
+
+        try {
+            DB::selectOne('SELECT 1 AS ok');
+        } catch (\Throwable) {
+            $dbHealthy = false;
+            $dbError = 'Database unavailable';
+        }
 
         return response()->json([
-            'status' => 'healthy',
+            'status' => $dbHealthy ? 'healthy' : 'degraded',
             'project' => 'laravel-with-strata',
             'laravel_version' => app()->version(),
             'engine' => 'ayewar/strata (In-Process Block-Max WAND)',
-            'database' => config('database.default') . ':' . config('database.connections.pgsql.database'),
+            'database' => config('database.default') . ':' . config('database.connections.' . config('database.default') . '.database'),
+            'database_healthy' => $dbHealthy,
+            'database_error' => $dbError,
             'indexed_docs' => $manifest->totalDocs,
             'segments' => count($manifest->segments),
-        ]);
+        ], $dbHealthy ? 200 : 503);
     }
 
     /**
@@ -77,7 +88,21 @@ class ProductSearchController extends Controller
     public function show(int $id): JsonResponse
     {
         $t0 = hrtime(true);
-        $product = Product::findOrFail($id);
+
+        try {
+            $product = Product::findOrFail($id);
+        } catch (ModelNotFoundException) {
+            return response()->json([
+                'error' => 'Product not found',
+                'project' => 'laravel-with-strata',
+            ], 404);
+        } catch (\Throwable) {
+            return response()->json([
+                'error' => 'Database unavailable',
+                'project' => 'laravel-with-strata',
+            ], 503);
+        }
+
         $latencyMs = round((hrtime(true) - $t0) / 1_000_000.0, 3);
 
         return response()->json([

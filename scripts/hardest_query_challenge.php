@@ -8,7 +8,13 @@ use Strata\Strata;
 
 ini_set('memory_limit', '512M');
 
-$pdo = new PDO("pgsql:host=localhost;port=5432;dbname=strata_bench", "zerakjamil", "", [
+$pgHost = getenv('DB_HOST') ?: '127.0.0.1';
+$pgPort = getenv('DB_PORT') ?: '5432';
+$pgDb   = getenv('DB_DATABASE') ?: 'strata_bench';
+$pgUser = getenv('DB_USERNAME') ?: (getenv('USER') ?: 'postgres');
+$pgPass = getenv('DB_PASSWORD') ?: '';
+
+$pdo = new PDO("pgsql:host={$pgHost};port={$pgPort};dbname={$pgDb}", $pgUser, $pgPass, [
     PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
 ]);
